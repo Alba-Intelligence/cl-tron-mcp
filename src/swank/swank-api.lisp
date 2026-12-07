@@ -256,19 +256,32 @@ instead of using swank:break directly."
   (send-request `(,(swank-sym "LIST-THREADS")) :package "CL-USER" :thread t))
 
 (defun swank-abort-thread (&key (thread-id :repl-thread))
-  "Abort THREAD-ID (default: current REPL thread)."
-  (send-request `(,(swank-sym "ABORT-THREAD") ,thread-id)
-                :package "CL-USER" :thread t))
+  "Leave the held debugger level, like SLDB's `q': run SWANK:THROW-TO-TOPLEVEL
+in the debugged thread.  Swank has no ABORT-THREAD; the old call signalled
+UNDEFINED-FUNCTION in a fresh worker and opened a second debugger level.
+THREAD-ID is kept for the tool signature: an explicit thread id targets
+that thread; the default targets the thread held in the debugger.
+Swank's :debug-return events update the cached debugger state."
+  (let ((thread (if (eq thread-id :repl-thread)
+                    *debugger-thread*
+                    (resolve-debugger-thread thread-id))))
+    (if (null thread)
+        (cl-tron-mcp/resources:make-error "NO_DEBUGGER_EVENT")
+        (send-request `(,(swank-sym "THROW-TO-TOPLEVEL"))
+                      :package "CL-USER" :thread thread))))
 
 (defun swank-interrupt ()
-  "Interrupt the current evaluation."
+  "Interrupt the current evaluation, like SLIME's C-c C-c: send the
+(:emacs-interrupt t) message, which Swank routes to the busy worker thread.
+Swank has no INTERRUPT function to call through :emacs-rex."
   (handler-case
       (progn
         (log-info "Sending interrupt to Swank")
-        (let ((result (send-request `(,(swank-sym "INTERRUPT")) :package "CL-USER" :thread t)))
-          (if (getf result :error)
-              (progn (log-error (format nil "Interrupt failed: ~a" (getf result :message))) result)
-              (progn (log-info "Interrupt sent successfully") result))))
+        (if (swank-connected-p)
+            (progn (write-message '(:emacs-interrupt t))
+                   (log-info "Interrupt sent successfully")
+                   (list :interrupted t))
+            (cl-tron-mcp/resources:make-error "SWANK_NOT_CONNECTED")))
     (error (e)
       (log-error (format nil "Interrupt error: ~a" e))
       (cl-tron-mcp/resources:make-error "INTERRUPT_ERROR"

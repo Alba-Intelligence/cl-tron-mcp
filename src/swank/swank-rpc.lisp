@@ -88,15 +88,22 @@ returns a clean timeout error instead."
   (loop while *swank-running*
         do (handler-case
                (let* ((raw-message (cl-tron-mcp/swank-protocol:read-packet *swank-io*))
+                      ;; An unreadable message is skipped, not fatal.  It used to
+                      ;; (RETURN) from the loop, ending this thread while the
+                      ;; connection still reported itself connected, so every
+                      ;; later request timed out.  Known trigger: Swank's
+                      ;; (:new-features ...) carrying a symbol from a package this
+                      ;; image lacks (e.g. CHIPZ-SYSTEM:GRAY-STREAMS).
                       (message (handler-case
                                    (cl-tron-mcp/swank-protocol:read-form raw-message *swank-io-package*)
                                  (error (e)
-                                   (log-error (format nil "Failed to parse message ~S: ~a" raw-message e))
-                                   (return)))))
-                 (log-debug (format nil "Received: ~s" message))
-                 (bordeaux-threads:with-lock-held (*connection-lock*)
-                   (setf *last-activity-time* (get-unix-time)))
-                 (dispatch-incoming-message message))
+                                   (log-error (format nil "Skipping unparseable message ~S: ~a" raw-message e))
+                                   '%unparseable))))
+                 (unless (eq message '%unparseable)
+                   (log-debug (format nil "Received: ~s" message))
+                   (bordeaux-threads:with-lock-held (*connection-lock*)
+                     (setf *last-activity-time* (get-unix-time)))
+                   (dispatch-incoming-message message)))
              ;; I/O timeouts are non-fatal: the socket may have a
              ;; residual SO_RCVTIMEO from usocket:socket-connect.
              ;; Retry as long as *swank-running* is true.
