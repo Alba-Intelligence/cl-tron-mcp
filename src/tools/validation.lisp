@@ -121,7 +121,10 @@ Raises validation-error if validation fails."
 Raises validation-error if validation fails."
   (validate-string name value :required required :min-length 1)
   (when (and value (stringp value))
-    (unless (cl-ppcre:scan "^[a-zA-Z0-9-]+$" value)
+    ;; Real package names often carry / . _ + * (package-inferred systems
+    ;; such as MY-APP/UI, or names like CL+SSL); rejecting them forced every
+    ;; eval to read in CL-USER.
+    (unless (cl-ppcre:scan "^[a-zA-Z0-9/._+*%-]+$" value)
       (error 'validation-error
              :parameter name
              :message "Invalid package name")))
